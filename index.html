@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Kış Kampı</title>
+<style>
+*{box-sizing:border-box;margin:0;touch-action:none;-webkit-user-select:none;user-select:none}
+html,body{height:100%;background:#0f1b2d;color:#e8f1f8;font-family:"Trebuchet MS",sans-serif;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+#join{position:fixed;inset:0;background:#0f1b2d;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;z-index:5}
+#join h1{font-size:30px}
+#join input{width:100%;max-width:280px;padding:12px;border-radius:10px;border:2px solid #3a5a80;background:#16283f;color:#e8f1f8;font-size:18px;text-align:center;-webkit-user-select:text;user-select:text}
+.sw{display:flex;gap:10px}.sw b{width:38px;height:38px;border-radius:50%;border:3px solid transparent}.sw b.on{border-color:#fff}
+button{padding:12px 22px;border:0;border-radius:10px;background:#ff9a3c;color:#2a1500;font-size:18px;font-weight:bold}
+#log{position:fixed;top:8px;left:8px;right:60px;font-size:13px;line-height:1.4;text-shadow:0 1px 2px #000;pointer-events:none}
+#log div{opacity:.85}
+#hud{position:fixed;top:8px;right:8px;display:flex;flex-direction:column;gap:6px}
+#hud button{padding:8px 12px;font-size:16px;background:#16283f;color:#e8f1f8}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:8px;background:#0f1b2dcc}
+#bar input{flex:1;padding:12px;border-radius:10px;border:2px solid #3a5a80;background:#16283f;color:#e8f1f8;font-size:16px;-webkit-user-select:text;user-select:text}
+#quest{position:fixed;top:60px;left:8px;font-size:13px;background:#0f1b2dcc;padding:6px 10px;border-radius:8px;border-left:3px solid #ffd479}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="join">
+  <h1>Kış Kampı ❄️</h1>
+  <input id="name" maxlength="12" placeholder="Adın">
+  <div class="sw" id="sw"></div>
+  <button id="go">Kampa gir</button>
+</div>
+<div id="log"></div><div id="quest"></div>
+<div id="hud"><button id="mus">🎹</button></div>
+<div id="bar"><input id="msg" maxlength="80" placeholder="Bir şey yaz..."><button id="send">Gönder</button></div>
+<script>
+const $=id=>document.getElementById(id), cv=$('c'), g=cv.getContext('2d');
+const COLORS=['#e4572e','#3a86ff','#8ac926','#ff70a6','#b388eb'];
+let color=COLORS[0], me=null, house=-1, pos={x:400,y:400}, players=[], items=[false,false,false], flakes=[];
+COLORS.forEach((c,i)=>{const b=document.createElement('b');b.style.background=c;if(!i)b.className='on';b.onclick=()=>{color=c;[...$('sw').children].forEach(x=>x.className='');b.className='on'};$('sw').appendChild(b)});
+const HOUSES=[...Array(8)].map((_,k)=>({x:400+Math.sin(k*Math.PI/4)*300,y:400-Math.cos(k*Math.PI/4)*300}));
+const ITEMS=[{x:250,y:290,n:'havuç',e:'🥕'},{x:560,y:270,n:'kömür',e:'⚫'},{x:300,y:540,n:'atkı',e:'🧣'}];
+const SNOW={x:520,y:540};
+const TREES=[...Array(26)].map((_,i)=>({x:400+Math.sin(i*2.4)*(360+(i%3)*20),y:400-Math.cos(i*2.4)*(360+(i%3)*20)}));
+for(let i=0;i<50;i++)flakes.push({x:Math.random()*500,y:Math.random()*900,s:.5+Math.random()});
+const post=(u,d)=>fetch(u,{method:'POST',body:JSON.stringify(d)}).then(r=>r.json()).catch(()=>({}));
+
+$('go').onclick=async()=>{
+  const r=await post('/join',{name:$('name').value.trim()||'Gezgin',color});
+  me=r.id; house=r.house;
+  const h=HOUSES[house<0?0:house]; pos={x:h.x+(400-h.x)*.2,y:h.y+(400-h.y)*.2};
+  $('join').style.display='none';
+  const es=new EventSource('/events');
+  es.onmessage=e=>{const s=JSON.parse(e.data);players=s.players;items=s.items;
+    $('log').innerHTML=s.log.map(l=>`<div><b>${esc(l.n)}:</b> ${esc(l.t)}</div>`).join('');};
+  setInterval(()=>post('/move',{id:me,x:pos.x,y:pos.y}),100);
+  requestAnimationFrame(loop);
+};
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const sendMsg=()=>{const t=$('msg').value.trim();if(t&&me){post('/chat',{id:me,text:t});$('msg').value=''}};
+$('send').onclick=sendMsg;$('msg').onkeydown=e=>{if(e.key==='Enter')sendMsg()};
+
+// hareket: ekranda parmağı sürükle (joystick) ya da WASD
+let dir={x:0,y:0},tp=null,keys={};
+cv.addEventListener('touchstart',e=>{const t=e.touches[0];tp={x:t.clientX,y:t.clientY}});
+cv.addEventListener('touchmove',e=>{if(!tp)return;const t=e.touches[0],dx=t.clientX-tp.x,dy=t.clientY-tp.y,l=Math.hypot(dx,dy)||1,m=Math.min(l,60)/60;dir={x:dx/l*m,y:dy/l*m}});
+cv.addEventListener('touchend',()=>{tp=null;dir={x:0,y:0}});
+addEventListener('keydown',e=>{if(e.target.tagName!=='INPUT')keys[e.key.toLowerCase()]=1});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=0);
+
+// müzik: Für Elise girişi
+let ac,mt=null;
+$('mus').onclick=()=>{
+  if(mt){clearInterval(mt);mt=null;$('mus').textContent='🎹';return}
+  ac=ac||new (window.AudioContext||window.webkitAudioContext)();$('mus').textContent='🔇';
+  const N=[659,622,659,622,659,494,587,523,440,0,262,330,440,494,0,330,415,494,523,0],T=[0,0];let i=0;
+  const play=()=>{const f=N[i++%N.length];if(f){const o=ac.createOscillator(),v=ac.createGain();o.type='triangle';o.frequency.value=f;v.gain.setValueAtTime(.12,ac.currentTime);v.gain.exponentialRampToValueAtTime(.001,ac.currentTime+.6);o.connect(v);v.connect(ac.destination);o.start();o.stop(ac.currentTime+.6)}};
+  play();mt=setInterval(play,420);
+};
+
+function loop(){
+  const W=cv.width=innerWidth*devicePixelRatio,H=cv.height=innerHeight*devicePixelRatio,sc=W/480;
+  let dx=dir.x,dy=dir.y;if(keys.a)dx-=1;if(keys.d)dx+=1;if(keys.w)dy-=1;if(keys.s)dy+=1;
+  pos.x=Math.max(20,Math.min(780,pos.x+dx*2.6));pos.y=Math.max(20,Math.min(780,pos.y+dy*2.6));
+  ITEMS.forEach((it,i)=>{if(!items[i]&&Math.hypot(pos.x-it.x,pos.y-it.y)<26){items[i]=true;post('/pick',{id:me,i})}});
+  g.setTransform(1,0,0,1,0,0);g.fillStyle='#dcebf5';g.fillRect(0,0,W,H);
+  g.setTransform(sc,0,0,sc,W/2-pos.x*sc,H/2-pos.y*sc);
+  const t=Date.now()/1000;
+  g.fillStyle='#e8f1f8';g.beginPath();g.arc(400,400,430,0,7);g.fill();
+  g.fillStyle='#b9d3e6';g.beginPath();g.ellipse(400,400,90,70,0,0,7);g.fill();
+  TREES.forEach(p=>{g.fillStyle='#1f4a3d';g.beginPath();g.moveTo(p.x,p.y-34);g.lineTo(p.x+18,p.y+10);g.lineTo(p.x-18,p.y+10);g.fill();g.fillStyle='#fff';g.fillRect(p.x-8,p.y-12,16,4)});
+  HOUSES.forEach((h,k)=>{const o=players.find(p=>p.house===k);
+    g.fillStyle=o?o.color:'#8a9bb0';g.fillRect(h.x-30,h.y-22,60,44);
+    g.fillStyle='#f4f9fc';g.beginPath();g.moveTo(h.x-38,h.y-22);g.lineTo(h.x,h.y-54);g.lineTo(h.x+38,h.y-22);g.fill();
+    g.fillStyle='#3b2a1a';g.fillRect(h.x-7,h.y+4,14,18);
+    g.fillStyle='#0f1b2d';g.font='bold 12px sans-serif';g.textAlign='center';g.fillText(o?o.name:'boş',h.x,h.y+38)});
+  // oturaklar
+  for(let k=0;k<8;k++){const a=k*Math.PI/4+Math.PI/8;g.fillStyle='#6b4a2b';g.fillRect(400+Math.sin(a)*70-9,400-Math.cos(a)*55-5,18,10)}
+  // ateş
+  const near=Math.hypot(pos.x-400,pos.y-400)<100;
+  const gl=g.createRadialGradient(400,400,5,400,400,near?150:110);gl.addColorStop(0,'#ffb34744');gl.addColorStop(1,'#ffb34700');g.fillStyle=gl;g.beginPath();g.arc(400,400,150,0,7);g.fill();
+  g.fillStyle='#ff9a3c';g.beginPath();g.moveTo(400,370+Math.sin(t*9)*3);g.lineTo(414,404);g.lineTo(386,404);g.fill();
+  g.fillStyle='#ffd479';g.beginPath();g.moveTo(400,384+Math.sin(t*11)*2);g.lineTo(407,404);g.lineTo(393,404);g.fill();
+  g.fillStyle='#4a3320';g.fillRect(384,404,32,6);
+  // eşyalar
+  g.font='20px sans-serif';g.textAlign='center';ITEMS.forEach((it,i)=>{if(!items[i])g.fillText(it.e,it.x,it.y+7)});
+  // kardan adam
+  const done=items.every(Boolean);
+  g.fillStyle='#fff';g.beginPath();g.arc(SNOW.x,SNOW.y,16,0,7);g.arc(SNOW.x,SNOW.y-20,11,0,7);g.fill();
+  g.fillStyle='#000';g.fillRect(SNOW.x-5,SNOW.y-23,3,3);g.fillRect(SNOW.x+2,SNOW.y-23,3,3);
+  if(done){g.fillStyle='#ff7a00';g.fillRect(SNOW.x-2,SNOW.y-19,10,3);g.fillStyle='#e4572e';g.fillRect(SNOW.x-11,SNOW.y-12,22,4)}
+  const ns=Math.hypot(pos.x-SNOW.x,pos.y-SNOW.y)<50;
+  if(ns)bubble(SNOW.x,SNOW.y-44,done?'Harikasın! Artık üşümüyorum ☃️':`Bana ${ITEMS.filter((_,i)=>!items[i]).map(i=>i.n).join(', ')} bul lütfen...`);
+  // oyuncular
+  const all=players.filter(p=>p.id!==me);all.push({id:me,name:$('name').value||'Sen',color,x:pos.x,y:pos.y,msg:(players.find(p=>p.id===me)||{}).msg||''});
+  all.sort((a,b)=>a.y-b.y).forEach(p=>{
+    g.fillStyle='#0003';g.beginPath();g.ellipse(p.x,p.y+12,10,4,0,0,7);g.fill();
+    g.fillStyle=p.color;g.beginPath();g.arc(p.x,p.y+2,10,0,7);g.fill();
+    g.fillStyle='#f2c9a0';g.beginPath();g.arc(p.x,p.y-9,7,0,7);g.fill();
+    g.fillStyle=p.color;g.fillRect(p.x-8,p.y-18,16,5);g.fillStyle='#fff';g.fillRect(p.x-8,p.y-20,16,3);
+    g.fillStyle='#0f1b2d';g.font='bold 11px sans-serif';g.textAlign='center';g.fillText(p.name,p.x,p.y+26);
+    if(p.msg)bubble(p.x,p.y-30,p.msg)});
+  // kar
+  g.setTransform(sc,0,0,sc,0,0);g.fillStyle='#fff';
+  flakes.forEach(f=>{f.y+=f.s*.6;f.x+=Math.sin(f.y/40)*.3;if(f.y>H/sc)f.y=-5;g.fillRect(f.x%(W/sc),f.y,2,2)});
+  $('quest').textContent=done?'Görev tamam! ☃️':'Görev: Kardan Adam’a '+items.filter(Boolean).length+'/3 parça'+(near?' · 🔥 ateşin başındasın':'');
+  requestAnimationFrame(loop);
+}
+function bubble(x,y,t){
+  g.font='12px sans-serif';const w=Math.min(g.measureText(t).width+14,170);
+  g.fillStyle='#fff';g.beginPath();g.roundRect(x-w/2,y-18,w,22,8);g.fill();
+  g.fillStyle='#0f1b2d';g.textAlign='center';g.fillText(t.length>26?t.slice(0,25)+'…':t,x,y-3);
+}
+</script></body></html>
